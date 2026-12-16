@@ -361,3 +361,8 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+
+.venv/
+data/
+stream/hls/**/*.ts
+stream/dash/*.m4s
