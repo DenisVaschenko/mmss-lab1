@@ -1,20 +1,37 @@
 flowchart TB
-    ui["Консоль керування"]
-    adapter["Адаптер розкладу"]
-    pub["Сервіс публікації"]
-    tts["Синтезатор мовлення"]
-    db["Сховище версій, файлів і станів"]
-    broker["Брокер повідомлень"]
-    zone["Контролер зони: кеш, черга, програвач"]
-    out["Драйвери табло й аудіовиходу"]
-    ui -->|"команди та запити стану"| pub
-    adapter -->|"нормалізовані зміни"| pub
-    pub -->|"текст для озвучення"| tts
-    tts -->|"звуковий файл"| db
-    pub -->|"версії та результати"| db
-    pub -->|"маніфест зони"| broker
-    broker -->|"маніфест або знімок"| zone
-    db -->|"файл через HTTPS API сервісу"| zone
-    zone -->|"узгоджений запуск"| out
-    zone -->|"результат і телеметрія"| broker
-    broker -->|"звіти зон"| pub
+    subgraph plan["Оголошення • проєкт ЛР1"]
+        ui["Консоль диспетчера"] --> pub["Сервіс публікації"]
+        adapter["Адаптер розкладу"] --> pub
+        pub --> tts["Синтез мовлення"] --> db["Сховище Opus і версій"]
+        pub --> broker["Брокер команд"]
+        broker -->|"Маніфест MQTT"| zone["Контролер зони • кеш і черга"]
+        db -->|"Файл HTTPS"| zone
+        zone --> out["Табло і звук"]
+        zone -->|"Звіт"| broker
+    end
+    subgraph video["Відео • ЛР2 і ЛР4"]
+        src["source.mp4"] --> dec["OpenCV • декодування"]
+        dec --> scale["1280 × 720 • 20 кадр/с"]
+        scale -->|"Кожен 10-й кадр"| model["SSD-MobileNet • ONNX"]
+        model -->|"Число людей і час"| log["people.csv"]
+        model -->|"Рамки"| draw["process • накладання"]
+        scale --> draw
+        draw --> ref["FFmpeg • reference.mkv"]
+        ref --> enc["H.264 і AV1 • PSNR, SSIM"]
+        src --> pack["FFmpeg • три рівні HLS"]
+        pack --> http["HTTP • маніфест і сегменти"]
+        http --> player["Браузер • hls.js і QoE"]
+    end
+    subgraph tele["Телеметрія • ЛР3"]
+        sensors["Три сенсори"] -->|"MQTT • QoS 0"| edge["Локальний брокер"]
+        edge --> gw["Шлюз"]
+        gw <-->|"Черга SQLite"| q["outbox.db"]
+        gw -->|"MQTT • QoS 1"| cloud["Серверний брокер"]
+        cloud --> col["Підписник • перевірка і запис"]
+        col --> hist["telemetry.db"]
+        hist --> stats["stats.py"]
+    end
+    style plan fill:#f6f7f9,stroke:#8794a4,stroke-dasharray:5 4
+    style video fill:#eef6ff,stroke:#3777a5
+    style tele fill:#ecf9f4,stroke:#27836f
+    style model fill:#16496d,color:#fff,stroke:#16496d

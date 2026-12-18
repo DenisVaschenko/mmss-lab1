@@ -1,13 +1,33 @@
 flowchart TB
-    feed["Зовнішній вузол служби розкладу"]
-    pc["Робоча станція персоналу • браузер"]
-    srv["Сервер вокзалу • адаптер, сервіс публікації, синтезатор, брокер, сховище на SSD"]
-    ctl["Периферійний вузол × 12 • контролер з локальним диском і годинником"]
-    display["Табло зони"]
-    speaker["Підсилювач і гучномовці зони"]
-    feed -->|"HTTPS / JSON"| srv
-    pc -->|"HTTPS / консоль"| srv
-    srv -->|"LAN: MQTT/TLS і HTTPS"| ctl
-    ctl -->|"MQTT/TLS: звіти"| srv
-    ctl -->|"відеовихід"| display
-    ctl -->|"аудіовихід"| speaker
+    subgraph station["Інформування • цільове розгортання ЛР1"]
+        feed["Служба розкладу"] -->|"HTTPS • JSON"| srv["Сервер вокзалу • публікація, синтез, брокер і SSD"]
+        pc["Браузер диспетчера"] -->|"HTTPS"| srv
+        srv <-->|"LAN • MQTT/TLS і HTTPS"| ctl["12 контролерів • локальні диск і годинник"]
+        ctl --> display["Табло"]
+        ctl --> speaker["Підсилювач і гучномовці"]
+    end
+    subgraph media["Відеостенд • хост поза Compose"]
+        src["Локальний диск • source.mp4"] --> ai["Периферійний вузол • Python і OpenCV"]
+        ai --> ort["ONNX Runtime • int8 • 1 потік"]
+        ort --> files["FFmpeg • еталон, кодування і CSV на диску"]
+        src --> hls["Пакувальник FFmpeg і HTTP-сервер"]
+        hls -->|"HTTP • 127.0.0.1:8000"| client["Браузер • player.html"]
+    end
+    subgraph docker["Телеметрія • Docker Compose"]
+        subgraph edge["Мережа edge"]
+            sensors["sensors • три клієнти"] -->|"MQTT"| local["edge-broker • Mosquitto"]
+        end
+        local --> gw["gateway • 0,25 CPU і 128 МіБ"]
+        gw <--> outbox[("edge-data • outbox.db")]
+        gw -->|"1000 кбіт/с • MQTT"| broker
+        subgraph cloud["Мережа cloud"]
+            broker["cloud-broker • Mosquitto"] --> collector["collector • підписник і stats.py"]
+            collector <--> db[("cloud-data • telemetry.db")]
+        end
+    end
+    style station fill:#f6f7f9,stroke:#8794a4,stroke-dasharray:5 4
+    style media fill:#eef6ff,stroke:#3777a5
+    style docker fill:#ecf9f4,stroke:#27836f
+    style edge fill:#fff,stroke:#67a393
+    style cloud fill:#fff,stroke:#67a393
+    style ort fill:#16496d,color:#fff,stroke:#16496d
