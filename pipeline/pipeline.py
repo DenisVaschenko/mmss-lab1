@@ -8,6 +8,7 @@ import csv
 import os
 import re
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -33,25 +34,27 @@ VARIANTS = [
 ]
 
 
+sys.path.insert(0, "ai")             # модуль ai/detect.py
+from detect import Detector    # noqa: E402
+
+MODEL, THREADS = "int8", 1      # після кроку 4 — варіант з ADR-0007
+ANALYSIS_FPS = 2                   # частота аналізу f_а, кадр/с
+DETECTOR = Detector(MODEL, THREADS)
+state = {"boxes": [], "rows": []} # останній результат і журнал
+
 def process(frame, t):
-    """Накладання оголошення для пасажирів вокзалу."""
-    import numpy as np
-    from PIL import Image, ImageDraw, ImageFont
-
-    notices = (
-        "Увага, пасажири! Стежте за змінами розкладу на табло.",
-        "Перед посадкою перевірте номер поїзда та колію.",
-        "Інформацію про затримки уточнюйте в довідковій службі.",
-    )
-    text = notices[int(t // 15) % len(notices)]
-    try:
-        font = ImageFont.truetype("DejaVuSans.ttf", 32)
-    except OSError:
-        font = ImageFont.truetype("arial.ttf", 32)
-
-    strip = Image.new("RGB", (WIDTH, 75), "#ffc866")
-    ImageDraw.Draw(strip).text((42, 12), text, font=font, fill="#102536")
-    frame[-75:] = cv2.cvtColor(np.asarray(strip), cv2.COLOR_RGB2BGR)
+    """Перетворення кадру: виявлення людей моделлю ONNX і накладання."""
+    if round(t * FPS) % (FPS // ANALYSIS_FPS) == 0:     # кадр аналізу
+        start = time.perf_counter()
+        state["boxes"] = DETECTOR(frame)
+        state["rows"].append((f"{t:.2f}", len(state["boxes"]),
+                               round(1000 * (time.perf_counter() - start))))
+    for y0, x0, y1, x1 in state["boxes"]:               # рамки — між аналізами
+        cv2.rectangle(frame, (int(x0 * WIDTH), int(y0 * HEIGHT)),
+                       (int(x1 * WIDTH), int(y1 * HEIGHT)), (0, 255, 0), 2)
+    cv2.putText(frame, f"{t:6.2f} s people: {len(state['boxes'])}",
+                (20, 50), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (255, 255, 255),
+                2, cv2.LINE_AA)
     return frame
 
 
@@ -126,6 +129,9 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     CSV_FILE.parent.mkdir(parents=True, exist_ok=True)
     frames = transform()
+    with open("results/people.csv", "w", newline="") as f:
+        csv.writer(f).writerows(
+            [("t_s", "people", "frame_ms")] + state["rows"])
     duration = frames / FPS
     raw_kbps = WIDTH * HEIGHT * FPS * DEPTH / 1000
     print(f"Еталон: {frames} кадрів, {duration:.1f} с, "
